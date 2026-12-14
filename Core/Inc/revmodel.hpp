@@ -86,5 +86,3 @@ class revmodel
 };
 
 #endif //_revmodel_
-
-// ends

@@ -14,5 +14,3 @@
     sample = 0.0f
 
 #endif //_denormals_
-
-// ends

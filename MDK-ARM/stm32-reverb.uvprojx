@@ -415,6 +415,11 @@
               <FilePath>../Core/Src/allpass.cpp</FilePath>
             </File>
             <File>
+              <FileName>swo.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\swo.c</FilePath>
+            </File>
+            <File>
               <FileName>main.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/main.c</FilePath>
@@ -430,9 +435,9 @@
               <FilePath>../Core/Src/stm32f4xx_hal_msp.c</FilePath>
             </File>
             <File>
-              <FileName>swo.c</FileName>
+              <FileName>cs43l22.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Core\Src\swo.c</FilePath>
+              <FilePath>..\Core\Src\cs43l22.c</FilePath>
             </File>
           </Files>
         </Group>

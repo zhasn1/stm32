@@ -18,10 +18,11 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
-#include <stdio.h>
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include <stdio.h>
+#include <math.h>
+#include "cs43l22.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -36,7 +37,11 @@
 
 /* Private macro -------------------------------------------------------------*/
 /* USER CODE BEGIN PM */
-
+#define SIN_FREQ 1000
+#define SAMPLE_RATE 48000
+#define BUFFER_LEN (SAMPLE_RATE / SIN_FREQ)
+#define TONE_AMPL 0.3f
+#define PI_F 3.14159265f
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
@@ -46,6 +51,9 @@ I2S_HandleTypeDef hi2s3;
 DMA_HandleTypeDef hdma_spi3_tx;
 
 /* USER CODE BEGIN PV */
+// 24-bit data in a 32-bit frame
+uint16_t audio_buffer[4 * BUFFER_LEN];
+volatile int codec_status;
 
 /* USER CODE END PV */
 
@@ -97,7 +105,28 @@ int main(void)
     MX_I2C1_Init();
     MX_I2S3_Init();
     /* USER CODE BEGIN 2 */
-    printf("SWO up, SystemCoreClock = %lu\r\n", (unsigned long)SystemCoreClock);
+    //printf("SWO up, SystemCoreClock = %lu\r\n", (unsigned long)SystemCoreClock);
+    codec_status = cs43l22_init();
+
+    for (int i = 0; i < BUFFER_LEN; i++)
+    {
+        int32_t s24 = (int32_t)(TONE_AMPL * 8388607.0f * sinf(2.0f * PI_F * SIN_FREQ * i / SAMPLE_RATE));
+        uint16_t hi = (uint16_t)(s24 >> 8);
+        uint16_t lo = (uint16_t)((uint32_t)s24 << 8);
+        audio_buffer[4 * i + 0] = hi; // left
+        audio_buffer[4 * i + 1] = lo;
+        audio_buffer[4 * i + 2] = hi; // right
+        audio_buffer[4 * i + 3] = lo;
+    }
+
+    if (codec_status == 0)
+    {
+        codec_status = cs43l22_play(audio_buffer, 2 * BUFFER_LEN);
+    }
+    if (codec_status != 0)
+    {
+        HAL_GPIO_WritePin(LD5_GPIO_Port, LD5_Pin, GPIO_PIN_SET); // turn on red LED if codec doesn't start
+    }
     /* USER CODE END 2 */
 
     /* Infinite loop */

@@ -59,5 +59,3 @@ const int allpasstuningL4 = 245;
 const int allpasstuningR4 = allpasstuningL4 + stereospread;
 
 #endif //_tuning_
-
-// ends
