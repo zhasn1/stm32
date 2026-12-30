@@ -1,8 +1,7 @@
 #include "stm32f4xx.h"
 #include <stdio.h>
 
-/* No semihosting: without this the C library traps to the debugger
- * (BKPT 0xAB) when stdio starts, and the program stops there. */
+// Turn off semihosting or the program stops when printf starts
 __asm(".global __use_no_semihosting");
 __asm(".global __ARM_use_no_argv");
 

@@ -1,9 +1,7 @@
-/*
- * C interface to Jezar's Freeverb (revmodel, C++), tuned for 40 kHz.
- *
- * Call freeverb_process() from the audio DMA callback only.
- * The setters can be called from anywhere since they are thread-safe.
- */
+// C interface to Freeverb, tuned for 48 kHz
+//
+// Call freeverb_process() from the audio callback only
+// The setters can be called from anywhere
 
 #ifndef FREEVERB_C_H
 #define FREEVERB_C_H
@@ -25,4 +23,4 @@ extern "C"
 }
 #endif
 
-#endif /* FREEVERB_C_H */
+#endif // FREEVERB_C_H

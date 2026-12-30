@@ -1,6 +1,4 @@
-/*
- * extern "C" wrapper around Jezar's Freeverb revmodel.
- */
+// C wrapper for Freeverb
 
 #include "freeverb_c.h"
 
@@ -71,7 +69,7 @@ extern "C"
     {
         apply_pending();
 
-        /* revmodel takes non-const pointers but only reads the inputs. */
+        // Freeverb only reads the input, so this cast is safe
         float *inL = const_cast<float *>(in);
         model.processreplace(inL, inL + 1, out, out + 1, frames, 2);
     }
@@ -101,4 +99,4 @@ extern "C"
         post(P_FREEZE, on ? 1.0f : 0.0f);
     }
 
-} /* extern "C" */
+} // extern "C"

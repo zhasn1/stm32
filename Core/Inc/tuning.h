@@ -31,8 +31,7 @@ const int stereospread = 23;
 // but would need scaling for 96KHz (or other) sample rates.
 // The values were obtained by listening tests.
 //
-// Scaled to 48 kHz (each 44.1 kHz value x 48000/44100,
-// rounded). stereospread stays 23 samples.
+// Scaled up to 48KHz
 const int combtuningL1 = 1215;
 const int combtuningR1 = combtuningL1 + stereospread;
 const int combtuningL2 = 1293;

@@ -6,7 +6,7 @@
 // I2C address
 #define CS43L22_I2C_ADDRESS 0b10010100
 
-// I2C1 and I2S3 handlers
+// I2C1 and I2S3 handles
 extern I2C_HandleTypeDef hi2c1;
 extern I2S_HandleTypeDef hi2s3;
 
@@ -15,10 +15,8 @@ extern I2S_HandleTypeDef hi2s3;
 
 #define CS43L22_RST_Pin Audio_RST_Pin
 #define CS43L22_RST_Port Audio_RST_GPIO_Port
-/*
- *
- * Register's addresses
- */
+
+// Register addresses
 #define CS43l22_ID_REG 0x01
 #define CS43l22_POWCON1_REG 0x02
 #define CS43l22_POWCON2_REG 0x04
@@ -60,6 +58,7 @@ int cs43l22_init(void);
 void cs43l22_deinit(void);
 void cs43l22_start(void);
 int cs43l22_play(uint16_t *pbuffer, uint32_t size);
+int cs43l22_power_on(void);
 int cs43l22_pause(void);
 int cs43l22_resume(void);
 int cs43l22_stop(void);
