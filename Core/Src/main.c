@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include "audio.h"
 #include "cs43l22.h"
+#include "freeverb_c.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -102,11 +103,19 @@ int main(void)
   MX_I2S3_Init();
   /* USER CODE BEGIN 2 */
     //printf("SWO up, SystemCoreClock = %lu\r\n", (unsigned long)SystemCoreClock);
+    audio_mode_t mode = (HAL_GPIO_ReadPin(B1_GPIO_Port, B1_Pin) == GPIO_PIN_SET) ? AUDIO_MODE_TONE : AUDIO_MODE_LIVE;
+
+    freeverb_set_roomsize(0.5f);
+    freeverb_set_damp(0.5f);
+    freeverb_set_width(1.0f);
+    freeverb_set_wet(0.48f);
+    freeverb_set_dry(0.80f);
+
     codec_status = cs43l22_init();
 
     if (codec_status == 0)
     {
-        audio_start(); // play the tone and measure input
+        audio_start(mode);
     }
     if (codec_status != 0 || audio_fault != AUDIO_OK)
     {

@@ -112,7 +112,7 @@ int cs43l22_init(void)
         return status_i2c;
     }
 
-    status_i2c = (HAL_StatusTypeDef)cs43l22_set_volume(200);
+    status_i2c = (HAL_StatusTypeDef)cs43l22_set_volume(231); // 0 dB
     if (status_i2c)
     {
         return status_i2c;
@@ -129,6 +129,14 @@ int cs43l22_init(void)
     // soft ramp on, de-emphasis off, page 44
     i2c_data = 0b00000010;
     status_i2c = HAL_I2C_Mem_Write(&CS43L22_I2C, CS43L22_I2C_ADDRESS, CS43l22_MISCON_REG, 1, &i2c_data, 1, 100);
+    if (status_i2c)
+    {
+        return status_i2c;
+    }
+
+    // headphone gain
+    i2c_data = 0b10100000;
+    status_i2c = HAL_I2C_Mem_Write(&CS43L22_I2C, CS43L22_I2C_ADDRESS, CS43l22_PLAYCON1_REG, 1, &i2c_data, 1, 100);
     if (status_i2c)
     {
         return status_i2c;

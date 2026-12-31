@@ -3,10 +3,11 @@
 #include <math.h>
 
 #include "cs43l22.h"
+#include "freeverb_c.h"
 
-#define HW_PER_FRAME 4u
-#define HW_PER_HALF (AUDIO_BLOCK_FRAMES * HW_PER_FRAME)
-#define BUF_HW (2u * HW_PER_HALF)
+#define HALFWORDS_PER_FRAME 4u
+#define HALFWORDS_PER_HALF (AUDIO_BLOCK_FRAMES * HALFWORDS_PER_FRAME)
+#define BUF_HALFWORDS (2u * HALFWORDS_PER_HALF)
 #define BUF_SAMPLES (2u * 2u * AUDIO_BLOCK_FRAMES)
 
 #define METER_BLOCKS (AUDIO_SAMPLE_RATE / AUDIO_BLOCK_FRAMES / 10u) // 100 ms
@@ -19,33 +20,50 @@
 #define TONE_AMPL 0.25f
 #define TWO_PI_F 6.28318531f
 
+#define MAKEUP_GAIN 2.0f
+#define LIMITER_CEILING 0.944f
+#define LIMITER_RELEASE 0.003328f
+
 extern I2S_HandleTypeDef hi2s3;
 
-static uint16_t tx_buf[BUF_HW];
-static uint16_t rx_buf[BUF_HW];
+static uint16_t tx_buf[BUF_HALFWORDS];
+static uint16_t rx_buf[BUF_HALFWORDS];
 
-volatile audio_level_t in_lvl[2];
-volatile int32_t in_snap[8][2];
+volatile audio_level_t audio_in_level[2];
+volatile int32_t audio_in_last[8][2];
 volatile uint32_t audio_blocks;
 volatile uint32_t audio_errors;
-volatile uint32_t audio_rx_slips;
+volatile uint32_t audio_slips;
 volatile audio_fault_t audio_fault = AUDIO_OK;
+volatile uint32_t audio_cycles;
+volatile uint32_t audio_cycles_max;
+volatile uint32_t audio_clips;
+volatile float audio_limit_gain_min = 1.0f;
+
+static audio_mode_t audio_mode;
+
+static float fx_in[2u * AUDIO_BLOCK_FRAMES];
+static float fx_out[2u * AUDIO_BLOCK_FRAMES];
+
+static float limit_max = 1.0f;
+static float limit_delay[2u * AUDIO_BLOCK_FRAMES];
+static float limit_gain = 1.0f;
 
 typedef struct
 {
     int32_t peak;
     int64_t sum;
     float sumsq;
-} meter_acc_t;
+} meter_t;
 
-static meter_acc_t acc[2]; // being filled
-static uint32_t acc_blocks;
-static meter_acc_t done[2]; // ready for audio_poll()
-static volatile uint32_t done_ready;
+static meter_t meter_now[2];
+static uint32_t meter_blocks;
+static meter_t meter_done[2];
+static volatile uint32_t meter_ready;
 
 static float tone_phase[2]; // 0 to 1
 
-static void tone_fill(uint16_t *tx)
+static void tone_block(uint16_t *tx)
 {
     static const float inc[2] = {TONE_LEFT_HZ / (float)AUDIO_SAMPLE_RATE, TONE_RIGHT_HZ / (float)AUDIO_SAMPLE_RATE};
 
@@ -54,8 +72,8 @@ static void tone_fill(uint16_t *tx)
         for (uint32_t ch = 0; ch < 2u; ch++)
         {
             int32_t s24 = (int32_t)(TONE_AMPL * 8388607.0f * sinf(TWO_PI_F * tone_phase[ch]));
-            tx[HW_PER_FRAME * i + 2u * ch] = (uint16_t)(s24 >> 8);
-            tx[HW_PER_FRAME * i + 2u * ch + 1u] = (uint16_t)((uint32_t)s24 << 8);
+            tx[HALFWORDS_PER_FRAME * i + 2u * ch] = (uint16_t)(s24 >> 8);
+            tx[HALFWORDS_PER_FRAME * i + 2u * ch + 1u] = (uint16_t)((uint32_t)s24 << 8);
 
             tone_phase[ch] += inc[ch];
             if (tone_phase[ch] >= 1.0f)
@@ -74,64 +92,165 @@ static void meter_block(const uint16_t *rx)
     {
         for (uint32_t ch = 0; ch < 2u; ch++)
         {
-            uint16_t hi = rx[HW_PER_FRAME * i + 2u * ch];
-            uint16_t lo = rx[HW_PER_FRAME * i + 2u * ch + 1u];
+            uint16_t hi = rx[HALFWORDS_PER_FRAME * i + 2u * ch];
+            uint16_t lo = rx[HALFWORDS_PER_FRAME * i + 2u * ch + 1u];
             int32_t s24 = (int32_t)(((uint32_t)hi << 16) | lo) >> 8;
 
             slip |= lo & 0x00FFu;
 
             int32_t mag = (s24 < 0) ? -s24 : s24;
-            if (mag > acc[ch].peak)
+            if (mag > meter_now[ch].peak)
             {
-                acc[ch].peak = mag;
+                meter_now[ch].peak = mag;
             }
-            acc[ch].sum += s24;
+            meter_now[ch].sum += s24;
             float x = (float)s24 * (1.0f / FULL_SCALE);
-            acc[ch].sumsq += x * x;
+            meter_now[ch].sumsq += x * x;
 
             if (i >= AUDIO_BLOCK_FRAMES - 8u)
             {
-                in_snap[i - (AUDIO_BLOCK_FRAMES - 8u)][ch] = s24;
+                audio_in_last[i - (AUDIO_BLOCK_FRAMES - 8u)][ch] = s24;
             }
         }
     }
 
     if (slip != 0u)
     {
-        audio_rx_slips++;
+        audio_slips++;
     }
 
-    if (++acc_blocks >= METER_BLOCKS)
+    if (++meter_blocks >= METER_BLOCKS)
     {
-        if (!done_ready)
+        if (!meter_ready)
         {
-            done[0] = acc[0];
-            done[1] = acc[1];
-            done_ready = 1;
+            meter_done[0] = meter_now[0];
+            meter_done[1] = meter_now[1];
+            meter_ready = 1;
         }
-        acc[0] = (meter_acc_t){0};
-        acc[1] = (meter_acc_t){0};
-        acc_blocks = 0;
+        meter_now[0] = (meter_t){0};
+        meter_now[1] = (meter_t){0};
+        meter_blocks = 0;
+    }
+}
+
+static void limiter_block(float *buf)
+{
+    float peak = 0.0f;
+    for (uint32_t i = 0; i < 2u * AUDIO_BLOCK_FRAMES; i++)
+    {
+        buf[i] *= MAKEUP_GAIN;
+        float mag = fabsf(buf[i]);
+        if (mag > peak)
+        {
+            peak = mag;
+        }
+    }
+    float new_max = (peak > LIMITER_CEILING) ? LIMITER_CEILING / peak : 1.0f;
+
+    float target = limit_gain + (1.0f - limit_gain) * LIMITER_RELEASE;
+    if (target > limit_max)
+    {
+        target = limit_max;
+    }
+    if (target > new_max)
+    {
+        target = new_max;
+    }
+
+    float step = (target - limit_gain) * (1.0f / (float)AUDIO_BLOCK_FRAMES);
+    float g = limit_gain;
+    for (uint32_t i = 0; i < AUDIO_BLOCK_FRAMES; i++)
+    {
+        g += step;
+        for (uint32_t ch = 0; ch < 2u; ch++)
+        {
+            float next = buf[2u * i + ch];
+            buf[2u * i + ch] = limit_delay[2u * i + ch] * g;
+            limit_delay[2u * i + ch] = next;
+        }
+    }
+
+    limit_gain = target;
+    limit_max = new_max;
+    if (target < audio_limit_gain_min)
+    {
+        audio_limit_gain_min = target;
+    }
+}
+
+static void reverb_block(const uint16_t *rx, uint16_t *tx)
+{
+    for (uint32_t i = 0; i < 2u * AUDIO_BLOCK_FRAMES; i++)
+    {
+        int32_t s24 = (int32_t)(((uint32_t)rx[2u * i] << 16) | rx[2u * i + 1u]) >> 8;
+        fx_in[i] = (float)s24 * (1.0f / FULL_SCALE);
+    }
+
+    freeverb_process(fx_in, fx_out, (int)AUDIO_BLOCK_FRAMES);
+    limiter_block(fx_out);
+
+    for (uint32_t i = 0; i < 2u * AUDIO_BLOCK_FRAMES; i++)
+    {
+        float y = fx_out[i] * FULL_SCALE;
+        if (y > FULL_SCALE - 1.0f)
+        {
+            y = FULL_SCALE - 1.0f;
+            audio_clips++;
+        }
+        else if (y < -FULL_SCALE)
+        {
+            y = -FULL_SCALE;
+            audio_clips++;
+        }
+
+        int32_t s24 = (int32_t)y;
+        tx[2u * i] = (uint16_t)(s24 >> 8);
+        tx[2u * i + 1u] = (uint16_t)((uint32_t)s24 << 8);
     }
 }
 
 static void audio_block(uint32_t half)
 {
-    meter_block(&rx_buf[half * HW_PER_HALF]);
-    tone_fill(&tx_buf[half * HW_PER_HALF]);
+    uint32_t start = DWT->CYCCNT;
+
+    meter_block(&rx_buf[half * HALFWORDS_PER_HALF]);
+    if (audio_mode == AUDIO_MODE_TONE)
+    {
+        tone_block(&tx_buf[half * HALFWORDS_PER_HALF]);
+    }
+    else
+    {
+        reverb_block(&rx_buf[half * HALFWORDS_PER_HALF], &tx_buf[half * HALFWORDS_PER_HALF]);
+    }
     audio_blocks++;
+
+    uint32_t used = DWT->CYCCNT - start;
+    audio_cycles = used;
+    if (used > audio_cycles_max)
+    {
+        audio_cycles_max = used;
+    }
 }
 
-audio_fault_t audio_start(void)
+audio_fault_t audio_start(audio_mode_t mode)
 {
+    audio_mode = mode;
+
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CYCCNT = 0;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+
     if (hi2s3.Init.FullDuplexMode != I2S_FULLDUPLEXMODE_ENABLE || hi2s3.hdmarx == NULL)
     {
         audio_fault = AUDIO_FAULT_NOT_FULL_DUPLEX;
         return audio_fault;
     }
 
-    tone_fill(&tx_buf[0]);
-    tone_fill(&tx_buf[HW_PER_HALF]);
+    if (mode == AUDIO_MODE_TONE)
+    {
+        tone_block(&tx_buf[0]);
+        tone_block(&tx_buf[HALFWORDS_PER_HALF]);
+    }
 
     if (HAL_I2SEx_TransmitReceive_DMA(&hi2s3, tx_buf, rx_buf, (uint16_t)BUF_SAMPLES) != HAL_OK)
     {
@@ -160,19 +279,19 @@ void audio_poll(void)
         HAL_GPIO_WritePin(LD5_GPIO_Port, LD5_Pin, GPIO_PIN_SET); // red LED
     }
 
-    if (!done_ready)
+    if (!meter_ready)
     {
         return;
     }
 
     for (uint32_t ch = 0; ch < 2u; ch++)
     {
-        float peak = (float)done[ch].peak * (1.0f / FULL_SCALE);
-        in_lvl[ch].peak_dbfs = to_db(peak * peak);
-        in_lvl[ch].rms_dbfs = to_db(done[ch].sumsq / (float)METER_FRAMES);
-        in_lvl[ch].dc = (float)done[ch].sum / ((float)METER_FRAMES * FULL_SCALE);
+        float peak = (float)meter_done[ch].peak * (1.0f / FULL_SCALE);
+        audio_in_level[ch].peak_dbfs = to_db(peak * peak);
+        audio_in_level[ch].rms_dbfs = to_db(meter_done[ch].sumsq / (float)METER_FRAMES);
+        audio_in_level[ch].dc = (float)meter_done[ch].sum / ((float)METER_FRAMES * FULL_SCALE);
     }
-    done_ready = 0;
+    meter_ready = 0;
 }
 
 // First half of the buffers is done

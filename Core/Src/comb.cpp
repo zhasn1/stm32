@@ -4,7 +4,6 @@
 // http://www.dreampoint.co.uk
 // This code is public domain
 // https://github.com/sinshu/freeverb
-// https://github.com/sinshu/freeverb
 
 #include "comb.hpp"
 
